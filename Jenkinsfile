@@ -74,6 +74,7 @@ pipeline {
     stage('Build new release') {
       environment {
         NPM_TOKEN = credentials('jenkins-npm-bypass-2fa-token')
+        NODE_OPTIONS = '--openssl-legacy-provider'
       }
       when { branch 'main' }
       steps {
