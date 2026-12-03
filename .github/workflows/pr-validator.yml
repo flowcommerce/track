@@ -4,4 +4,4 @@ on:
     types: [opened, edited, synchronize]
 jobs:
   validate:
-    uses: flowcommerce/code-steward/.github/workflows/pr-validator.yml@main
+    uses: ./.github/workflows/pr-validator-impl.yml
