@@ -73,16 +73,12 @@ export default class App extends Component {
   }
 
   doSearch(identifier) {
-    api.trackings.getTrackingsByIdentifier(identifier, {
-      params: {
-        sort: '-timestamp',
-      },
-    }).then((response) => {
+    api.trackings.getTrackingsByIdentifier({ identifier }).then((response) => {
       switch (response.status) {
         case 200: {
           this.setState({
-            labels: groupEvents(response.result.labels),
-            estimatedDelivery: getLabelEstimatedDeliveryDate(response.result.labels),
+            labels: groupEvents(response.body.labels),
+            estimatedDelivery: getLabelEstimatedDeliveryDate(response.body.labels),
             dataLoaded: true,
           });
           this.setPageLoaded();
