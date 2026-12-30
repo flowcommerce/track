@@ -1,7 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import formatAddress from '../../utilities/address-format';
-import api from '../../api';
 import BemHelper from '../../utilities/bem-helper';
 import DateFormat from '../../utilities/date-format';
 import Icon from '../icon';
@@ -29,7 +28,7 @@ const propTypes = {
           text: PropTypes.string,
         }).isRequired,
         description: PropTypes.string.isRequired,
-        status: PropTypes.oneOf[api.enums.trackingStatus],
+        status: PropTypes.string.isRequired,
         timestamp: PropTypes.string.isRequired,
       }))),
       id: PropTypes.string.isRequired,
