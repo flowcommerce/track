@@ -1,0 +1,126 @@
+# Local copy of code-steward's verify-eng-review-summary.yml, see pr-validator-impl.yml.
+name: "Verify Eng-Review Summary"
+on:
+  workflow_call:
+
+jobs:
+  verify-eng-review-summary:
+    # A PR with no eng-review at all skips rather than fails; only a stamp that is
+    # present but stale or not passing is treated as an error.
+    if: contains(github.event.pull_request.body, '## Eng-Review Summary')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+    - name: Verify Eng-Review Summary section
+      uses: actions/github-script@v9
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        script: |
+          const pollIntervalMs = 3_000;
+          const pollWindowMs = 30_000;
+          const maxMergeDepth = 50;
+          const acceptedStatuses = ['passed', 'passed_with_notes'];
+
+          const parseStamp = (rawBody) => {
+            const lines = (rawBody || '').replace(/\r\n/g, '\n').split('\n');
+            const startIdx = lines.findIndex(l => /^##\s+Eng-Review Summary\s*$/.test(l));
+            if (startIdx === -1) {
+              return { error: "PR description is missing the '## Eng-Review Summary' section." };
+            }
+
+            let endIdx = lines.length;
+            for (let i = startIdx + 1; i < lines.length; i++) {
+              if (/^##\s/.test(lines[i])) { endIdx = i; break; }
+            }
+            const section = lines.slice(startIdx + 1, endIdx).join('\n');
+
+            const findField = (name) => {
+              const m = section.match(new RegExp(`^[-*\\s]*${name}:\\s*(.+?)\\s*$`, 'mi'));
+              return m ? m[1].trim() : null;
+            };
+
+            const revision = findField('Revision');
+            const status = findField('Status');
+            if (!revision) return { error: "Eng-Review Summary is missing the 'Revision' field." };
+            if (!status) return { error: "Eng-Review Summary is missing the 'Status' field." };
+            return { revision, status };
+          };
+
+          const revisionsMatch = (a, b) => {
+            if (!a || !b) return false;
+            if (!/^[0-9a-f]+$/i.test(a) || !/^[0-9a-f]+$/i.test(b)) return false;
+            const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+            if (shorter.length < 7) return false;
+            return longer.toLowerCase().startsWith(shorter.toLowerCase());
+          };
+
+          // Taking base into the branch moves HEAD without touching the PR's own
+          // changes, so the review still covers what is being merged. Walking first
+          // parents skips the commits each merge pulled in and follows the branch
+          // itself, where any commit of the author's own ends the walk.
+          const walkMergesToRevision = async (revision, headSha) => {
+            let sha = headSha;
+            for (let depth = 0; depth < maxMergeDepth; depth++) {
+              if (revisionsMatch(revision, sha)) return true;
+              const { data } = await github.rest.git.getCommit({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                commit_sha: sha,
+              });
+              if (data.parents.length < 2) return false;
+              sha = data.parents[0].sha;
+            }
+            return revisionsMatch(revision, sha);
+          };
+
+          const stampCoversHead = async (revision, headSha) => {
+            if (revisionsMatch(revision, headSha)) return true;
+            const covered = await walkMergesToRevision(revision, headSha).catch((e) => {
+              core.info(`Could not walk back from '${headSha}' to '${revision}': ${e.message}`);
+              return false;
+            });
+            if (covered) core.info(`HEAD '${headSha}' reaches reviewed revision '${revision}' through merge commits only.`);
+            return covered;
+          };
+
+          const fetchPullRequest = async () => {
+            const { data } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: context.payload.pull_request.number,
+            });
+            return data;
+          };
+
+          // The stamp is updated right after a push, and a stamp updated before the
+          // push names a commit that hasn't landed yet. Either way the event payload
+          // briefly pairs the stamp with the wrong HEAD, so re-read the PR for a while.
+          const deadline = Date.now() + pollWindowMs;
+          for (;;) {
+            const pr = await fetchPullRequest();
+            const stamp = parseStamp(pr.body);
+            if (stamp.error) {
+              core.setFailed(stamp.error);
+              return;
+            }
+
+            if (await stampCoversHead(stamp.revision, pr.head.sha)) {
+              if (!acceptedStatuses.includes(stamp.status)) {
+                core.setFailed(`Eng-Review status is '${stamp.status}', expected one of: ${acceptedStatuses.join(', ')}.`);
+                return;
+              }
+              core.info(`Eng-Review Summary verified (status=${stamp.status}, revision=${stamp.revision}).`);
+              return;
+            }
+
+            if (Date.now() >= deadline) {
+              core.setFailed(
+                `Eng-Review revision '${stamp.revision}' does not match current HEAD '${pr.head.sha}'. ` +
+                `Re-run eng-review on the latest commit and update the PR description.`
+              );
+              return;
+            }
+            core.info(`Eng-Review revision '${stamp.revision}' does not cover HEAD '${pr.head.sha}' yet, checking again.`);
+            await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+          }

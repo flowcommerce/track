@@ -36,3 +36,6 @@ jobs:
 
             core.setFailed(errorMessage);
           }
+
+  verify-eng-review:
+    uses: ./.github/workflows/verify-eng-review-summary.yml
